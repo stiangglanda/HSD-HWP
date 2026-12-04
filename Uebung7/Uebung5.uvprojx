@@ -474,6 +474,11 @@
               <FileType>1</FileType>
               <FilePath>.\State_Paint.c</FilePath>
             </File>
+            <File>
+              <FileName>Adc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\modules\Adc.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
