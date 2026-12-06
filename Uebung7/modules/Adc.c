@@ -6,217 +6,182 @@
 #include <stm32f072xb.h>
 
 // Include C standard library header files.
-#include <stdbool.h>
 #include <stddef.h>
 
-#define VREFINT_CAL (*((const uint16_t *)0x1FFFF7BA))
-#define TS_CAL1     (*((const uint16_t *)0x1FFFF7B8))
-#define TS_CAL2     (*((const uint16_t *)0x1FFFF7C2))
-
-
-static uint_fast16_t VREFINT_DATA = 0x05FA;
+// Maximum number of loop passes while waiting for a hardware flag.
+// One pass takes a few CPU cycles, so this is far longer than any
+// calibration, enable or conversion (about 21 us), but still finite.
+#define ADC_TIMEOUT_LOOPS 100000UL
 
 
 /*******************************************************************************
   Private
 *******************************************************************************/
 
-int Adc_Initialize()
+static int Adc_IsValidChannel(Adc_Channel_t channel)
 {
-  int error = Gpio_Initialize(GPIO_ID_POTENTIOMETER, GPIO_MODE_INPUT_ANALOG, false);
+  switch(channel)
+  {
+    case ADC_CHANNEL_POTENTIOMETER:
+    case ADC_CHANNEL_TEMPERATURE:
+    case ADC_CHANNEL_VREFINT:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+// Stops a running conversion and disables the ADC (needed before calibration).
+static int Adc_StopAndDisable(void)
+{
+  uint32_t timeout;
+
+  // Stop any ongoing conversion.
+  if(ADC1->CR & ADC_CR_ADSTART)
+  {
+    ADC1->CR |= ADC_CR_ADSTP;
+    timeout = ADC_TIMEOUT_LOOPS;
+    while(ADC1->CR & ADC_CR_ADSTP)
+    {
+      if(timeout-- == 0)
+      {
+        return ADC_ERROR_STOP_TIMEOUT;
+      }
+    }
+  }
+
+  // Disable the ADC.
+  if(ADC1->CR & ADC_CR_ADEN)
+  {
+    ADC1->CR |= ADC_CR_ADDIS;
+    timeout = ADC_TIMEOUT_LOOPS;
+    while(ADC1->CR & ADC_CR_ADEN)
+    {
+      if(timeout-- == 0)
+      {
+        return ADC_ERROR_DISABLE_TIMEOUT;
+      }
+    }
+  }
+
+  return ADC_ERROR_NONE;
+}
+
+
+/*******************************************************************************
+  Public
+*******************************************************************************/
+
+int Adc_Initialize(void)
+{
+  // Potentiometer pin PC4 in analog mode.
+  if(Gpio_Initialize(GPIO_ID_POTENTIOMETER, GPIO_MODE_INPUT_ANALOG, false))
+  {
+    return ADC_ERROR_GPIO_INIT;
+  }
+
+  // Enable peripheral clock and reset peripheral registers.
+  RCC->APB2ENR |= RCC_APB2ENR_ADCEN;
+  RCC->APB2RSTR |= RCC_APB2RSTR_ADCRST;
+  RCC->APB2RSTR &= ~RCC_APB2RSTR_ADCRST;
+
+  // Disable all interrupts and clear all flags (write 1 to clear).
+  ADC1->IER = 0;
+  ADC1->ISR = ADC_ISR_AWD | ADC_ISR_OVR | ADC_ISR_EOSEQ
+            | ADC_ISR_EOC | ADC_ISR_EOSMP | ADC_ISR_ADRDY;
+
+  // Configuration register 1:
+  // 12-bit resolution (RES = 00), right alignment (ALIGN = 0),
+  // software trigger (EXTEN = 00), single conversion (CONT = 0).
+  ADC1->CFGR1 &= ~( ADC_CFGR1_RES_Msk
+                  | ADC_CFGR1_ALIGN_Msk
+                  | ADC_CFGR1_EXTEN_Msk
+                  | ADC_CFGR1_CONT_Msk
+                  | ADC_CFGR1_DISCEN_Msk
+                  | ADC_CFGR1_DMAEN_Msk );
+
+  // Configuration register 2: ADC clock = PCLK / 4.
+  ADC1->CFGR2 = (ADC1->CFGR2 & ~ADC_CFGR2_CKMODE_Msk) | ADC_CFGR2_CKMODE_1;
+
+  // Sampling time: 239.5 ADC clock cycles (SMP = 111).
+  ADC1->SMPR = (ADC1->SMPR & ~ADC_SMPR_SMP_Msk) | ADC_SMPR_SMP_Msk;
+
+  // Enable temperature sensor and internal reference.
+  ADC->CCR |= ADC_CCR_TSEN | ADC_CCR_VREFEN;
+
+  return ADC_ERROR_NONE;
+}
+
+int Adc_Calibrate(void)
+{
+  uint32_t timeout;
+
+  // Calibration is only allowed while the ADC is disabled.
+  int error = Adc_StopAndDisable();
   if(error)
   {
     return error;
   }
-  
-  // Enable peripheral clock and reset peripheral registers.
-  RCC->APB2RSTR |= RCC_APB2RSTR_ADCRST;
-  RCC->APB2ENR |= RCC_APB2ENR_ADCEN;
-  RCC->APB2RSTR &= ~RCC_APB2RSTR_ADCRST;
-  
-            
-  // ADC interrupt enable register
-  // Disable all interrupts.
-  ADC1->IER &= ~( ADC_ISR_AWD
-                | ADC_ISR_OVR
-                | ADC_ISR_EOSEQ
-                | ADC_ISR_EOC
-                | ADC_ISR_EOSMP
-                | ADC_ISR_ADRDY );
-                
-  // ADC interrupt and status register
-  // Clear all interrupt flags.
-  ADC1->ISR |= ADC_ISR_AWD
-            |  ADC_ISR_OVR
-            |  ADC_ISR_EOSEQ
-            |  ADC_ISR_EOC
-            |  ADC_ISR_EOSMP
-            |  ADC_ISR_ADRDY;
-  
-  // ADC configuration register 1
-  uint32_t cfgr1 = ADC1->CFGR1 & ~( ADC_CFGR1_AWD1CH_Msk
-                                  | ADC_CFGR1_AWD1EN_Msk
-                                  | ADC_CFGR1_AWD1SGL_Msk
-                                  | ADC_CFGR1_DISCEN_Msk
-                                  | ADC_CFGR1_AUTOFF_Msk
-                                  | ADC_CFGR1_WAIT_Msk
-                                  | ADC_CFGR1_CONT_Msk
-                                  | ADC_CFGR1_OVRMOD_Msk
-                                  | ADC_CFGR1_EXTEN_Msk
-                                  | ADC_CFGR1_EXTSEL_Msk
-                                  | ADC_CFGR1_ALIGN_Msk
-                                  | ADC_CFGR1_RES_Msk
-                                  | ADC_CFGR1_SCANDIR_Msk
-                                  | ADC_CFGR1_DMACFG_Msk
-                                  | ADC_CFGR1_DMAEN_Msk);
-  cfgr1 |= ADC_CFGR1_WAIT;
-  ADC1->CFGR1 = cfgr1;
-  
-  // ADC configuration register 2
-  uint32_t cfgr2 = ADC1->CFGR2 & ~( ADC_CFGR2_CKMODE_Msk);
-  cfgr2 |= ADC_CFGR2_CKMODE_1;
-  ADC1->CFGR2 = cfgr2;
-  
-  // ADC sampling time register
-  uint32_t smpr = ADC1->SMPR & ~( ADC_SMPR_SMP_Msk );
-  smpr |= ADC_SMPR_SMP_2 | ADC_SMPR_SMP_1 | ADC_SMPR_SMP_0;
-  ADC1->SMPR |= smpr;
-    
-  // ADC channel selection register.
-  uint32_t ccr = ADC->CCR & ( ADC_CCR_VBATEN_Msk
-                            | ADC_CCR_TSEN_Msk
-                            | ADC_CCR_VREFEN_Msk );
-  ccr |= ( ADC_CCR_VBATEN
-         | ADC_CCR_TSEN
-         | ADC_CCR_VREFEN );
-  ADC->CCR = ccr;
 
-  NVIC_EnableIRQ(ADC1_COMP_IRQn);
-  NVIC_SetPriority(ADC1_COMP_IRQn, 3);
-  
-  // ADC1->IER |= ADC_IER_EOCIE;
-  
-  Adc_Calibrate(NULL);
-  Adc_Enable();
-
-  float value;
-  Adc_Convert(ADC_ID_VREFINT, &value, true);
-  VREFINT_DATA = (uint_fast16_t)value;
-  
-  return 0;
-}
-
-int Adc_Calibrate(uint_fast8_t * calibrationFactor)
-{
-  // The internal analog calibration is kept if the ADC is disabled (ADEN=0).
-  // When the ADC operating conditions change (VDDA changes are the main
-  // contributor to ADC offset variations and temperature change to a
-  // lesser extend), it is recommended to re-run a calibration cycle.
-  // The calibration factor is lost each time power is removed from the ADC 
-  // (for example when the product enters STANDBY mode).
-  // [RM], 13.4.1 Calibration (ADCAL), Page 230
-  
-  if((ADC1->CR & ADC_CR_ADEN) | (ADC1->CFGR1 & ADC_CFGR1_DMAEN))
-  {
-    return -1;
-  }
-  
-  // Start calibration.
+  // Start calibration and wait until it is done.
   ADC1->CR |= ADC_CR_ADCAL;
-  
-  // Wait until calibration has been completed.
-  while(ADC1->CR & ADC_CR_ADCAL);
-  
-  // Read calibration factor from DR (bits 6 to 0).
-  if(calibrationFactor != NULL)
+  timeout = ADC_TIMEOUT_LOOPS;
+  while(ADC1->CR & ADC_CR_ADCAL)
   {
-    *calibrationFactor = (ADC1->DR & 0x7F); 
+    if(timeout-- == 0)
+    {
+      return ADC_ERROR_CALIBRATION_TIMEOUT;
+    }
   }
 
-  return 0;
-}
-
-int Adc_Enable()
-{
-  // Clear the ADRDY bit in ADC_ISR register by programming this bit to 1.
-  ADC1->ISR &= ~ADC_ISR_ADRDY;
-  
-  do
+  // Enable the ADC: clear ADRDY (write 1), set ADEN, wait for ADRDY.
+  ADC1->ISR = ADC_ISR_ADRDY;
+  ADC1->CR |= ADC_CR_ADEN;
+  timeout = ADC_TIMEOUT_LOOPS;
+  while(!(ADC1->ISR & ADC_ISR_ADRDY))
   {
-    // Enable ADC.
-    ADC1->CR |= ADC_CR_ADEN;
-  
-  // Wait until ADC is ready.
-  } while(!(ADC1->ISR & ADC_ISR_ADRDY));
+    if(timeout-- == 0)
+    {
+      return ADC_ERROR_ENABLE_TIMEOUT;
+    }
+  }
 
-  return 0;
+  return ADC_ERROR_NONE;
 }
 
-int Adc_Disable()
+int Adc_Read(Adc_Channel_t channel, uint16_t * value)
 {
-  // Stop any ongoing conversion.
-  ADC1->CR |= ADC_CR_ADSTP;
-  
-  // Wait until conversion has been stopped.
-  while(ADC1->CR & ADC_CR_ADSTP);
-  
-  // Disable ADC.
-  ADC1->CR |= ADC_CR_ADDIS;
-  
-  // Wait until ADC is fully disabled.
-  while(ADC1->ISR & ADC_ISR_ADRDY);
-  
-  // Clear the ADRDY bit in ADC_ISR register by programming this bit to 1.
-  ADC1->ISR |= ADC_ISR_ADRDY;
+  if(value == NULL)
+  {
+    return ADC_ERROR_NULL_POINTER;
+  }
+  if(!Adc_IsValidChannel(channel))
+  {
+    return ADC_ERROR_INVALID_CHANNEL;
+  }
+  if(!(ADC1->CR & ADC_CR_ADEN))
+  {
+    return ADC_ERROR_NOT_ENABLED;
+  }
 
-  return 0;
-}
+  // Select exactly one channel.
+  ADC1->CHSELR = (1UL << (uint32_t)channel);
 
-int Adc_Convert(int id, float * value, bool raw)
-{
-  // ADC channel selection register.
-  uint32_t chselr = ADC1->CHSELR & ~( ADC_CHSELR_CHSEL0_Msk
-                                    | ADC_CHSELR_CHSEL1_Msk
-                                    | ADC_CHSELR_CHSEL2_Msk
-                                    | ADC_CHSELR_CHSEL3_Msk
-                                    | ADC_CHSELR_CHSEL4_Msk
-                                    | ADC_CHSELR_CHSEL5_Msk
-                                    | ADC_CHSELR_CHSEL6_Msk
-                                    | ADC_CHSELR_CHSEL7_Msk
-                                    | ADC_CHSELR_CHSEL8_Msk
-                                    | ADC_CHSELR_CHSEL9_Msk
-                                    | ADC_CHSELR_CHSEL10_Msk
-                                    | ADC_CHSELR_CHSEL11_Msk
-                                    | ADC_CHSELR_CHSEL12_Msk
-                                    | ADC_CHSELR_CHSEL13_Msk
-                                    | ADC_CHSELR_CHSEL14_Msk
-                                    | ADC_CHSELR_CHSEL15_Msk
-                                    | ADC_CHSELR_CHSEL16_Msk
-                                    | ADC_CHSELR_CHSEL17_Msk
-                                    | ADC_CHSELR_CHSEL18_Msk );
-  chselr |= ( 1 << id );
-  ADC1->CHSELR = chselr;
-  
+  // Start conversion and wait for end of conversion.
   ADC1->CR |= ADC_CR_ADSTART;
-  while(!(ADC1->ISR & ADC_ISR_EOC));
-  uint16_t dr = (uint16_t)ADC1->DR;
-  
-  if(raw)
+  uint32_t timeout = ADC_TIMEOUT_LOOPS;
+  while(!(ADC1->ISR & ADC_ISR_EOC))
   {
-    *value = dr;
-    return 0;
+    if(timeout-- == 0)
+    {
+      // Abort the conversion so the ADC stays usable.
+      ADC1->CR |= ADC_CR_ADSTP;
+      return ADC_ERROR_CONVERSION_TIMEOUT;
+    }
   }
-  
-  switch(id)
-  {
-    case ADC_ID_TEMPERATURE:
-      *value = 90.0F / (TS_CAL2 - TS_CAL1) * (dr - TS_CAL1) + 30.0F;
-      break;
-      
-    default:
-      *value = VREFINT_CAL * 3.3F * dr / ((float)VREFINT_DATA * 1.0F * 0x0FFF);
-      break;
-  }
-  
-  return 0;
+
+  // Reading DR also clears the EOC flag.
+  *value = (uint16_t)(ADC1->DR & 0x0FFF);
+
+  return ADC_ERROR_NONE;
 }
