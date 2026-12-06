@@ -1,11 +1,19 @@
 // Include module header files.
 #include "Display.h"
 #include "Lcd.h"
-#include "Tsc.h"
+#include "../Tsc.h"
 
 // Include C standard library header files.
 #include <stdbool.h>
 #include <stddef.h>
+
+// Colors declared in Lcd.h. They are not defined anywhere else.
+RGB565_t const RGB565_BLACK = { .R = 0,  .G = 0,  .B = 0  };
+RGB565_t const RGB565_GREY  = { .R = 16, .G = 32, .B = 16 };
+RGB565_t const RGB565_WHITE = { .R = 31, .G = 63, .B = 31 };
+RGB565_t const RGB565_RED   = { .R = 31, .G = 0,  .B = 0  };
+RGB565_t const RGB565_GREEN = { .R = 0,  .G = 63, .B = 0  };
+RGB565_t const RGB565_BLUE  = { .R = 0,  .G = 0,  .B = 31 };
 
 // Number of touch samples which are averaged for one check.
 #define DISPLAY_TOUCH_SAMPLES 4

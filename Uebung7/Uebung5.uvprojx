@@ -470,14 +470,19 @@
               <FilePath>.\State_Calibration.c</FilePath>
             </File>
             <File>
-              <FileName>State_Paint.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>.\State_Paint.c</FilePath>
-            </File>
-            <File>
               <FileName>Adc.c</FileName>
               <FileType>1</FileType>
               <FilePath>.\modules\Adc.c</FilePath>
+            </File>
+            <File>
+              <FileName>Display.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\modules\Display.c</FilePath>
+            </File>
+            <File>
+              <FileName>State_Oscilloscope.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\State_Oscilloscope.c</FilePath>
             </File>
           </Files>
         </Group>

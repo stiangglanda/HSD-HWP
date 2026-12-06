@@ -12,7 +12,7 @@ typedef struct State_s {
 
 void StateMachine_Run(State_t const * state);
 
-extern State_t const State_Paint;
 extern State_t const State_Calibration;
+extern State_t const State_Oscilloscope;
 
 #endif

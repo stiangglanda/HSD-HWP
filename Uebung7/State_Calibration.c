@@ -1,4 +1,5 @@
 #include "StateMachine.h"
+#include "Adc.h"
 #include "Lcd.h"
 #include "Tsc.h"
 #include <stdbool.h>
@@ -27,6 +28,8 @@ static CalPoint_t rawCorners[4];
 static Tsc_Calibration_t calData;
 static uint8_t currentCorner = 0;
 static bool waitForRelease = false;
+static bool touchCalibrated = false;
+static bool adcCalibrated = false;
 
 static void DrawCorner(uint8_t index, RGB565_t color) {
     Lcd_FillRectangle(cornerPos[index][0], cornerPos[index][1],
@@ -60,6 +63,10 @@ static void CalculateCalibration(void) {
 static void Enter(void) {
     currentCorner = 0;
     waitForRelease = false;
+    touchCalibrated = false;
+
+    // Calibrate and enable the ADC. If this fails, it is repeated in Process.
+    adcCalibrated = (Adc_Calibrate() == 0);
 
     Lcd_FillRectangle(0, 0, LCD_WIDTH, LCD_HEIGHT, COLOR_BLACK);
     DrawCorner(currentCorner, COLOR_BLUE);
@@ -77,13 +84,25 @@ static State_t const * Process(void) {
         if (!touched) {
             waitForRelease = false;
 
-            if (currentCorner >= 4) {
-                CalculateCalibration();
-                return &State_Paint; // Calibration done
+            if (currentCorner < 4) {
+                // Mark next corner
+                DrawCorner(currentCorner, COLOR_BLUE);
             }
+        }
+        return &State_Calibration;
+    }
 
-            // Mark next corner
-            DrawCorner(currentCorner, COLOR_BLUE);
+    // All four corners are done: finish touch and ADC calibration.
+    if (currentCorner >= 4) {
+        if (!touchCalibrated) {
+            CalculateCalibration();
+            touchCalibrated = true;
+        }
+        if (!adcCalibrated) {
+            adcCalibrated = (Adc_Calibrate() == 0);
+        }
+        if (adcCalibrated) {
+            return &State_Oscilloscope;  // Both calibrations done
         }
         return &State_Calibration;
     }
