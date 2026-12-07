@@ -1,13 +1,10 @@
-// Include module header files.
 #include "Display.h"
 #include "Lcd.h"
 #include "../Tsc.h"
 
-// Include C standard library header files.
 #include <stdbool.h>
 #include <stddef.h>
 
-// Colors declared in Lcd.h. They are not defined anywhere else.
 RGB565_t const RGB565_BLACK = { .R = 0,  .G = 0,  .B = 0  };
 RGB565_t const RGB565_GREY  = { .R = 16, .G = 32, .B = 16 };
 RGB565_t const RGB565_WHITE = { .R = 31, .G = 63, .B = 31 };
@@ -15,22 +12,8 @@ RGB565_t const RGB565_RED   = { .R = 31, .G = 0,  .B = 0  };
 RGB565_t const RGB565_GREEN = { .R = 0,  .G = 63, .B = 0  };
 RGB565_t const RGB565_BLUE  = { .R = 0,  .G = 0,  .B = 31 };
 
-// Debug values for the Watch window.
-volatile uint32_t Display_DebugCalls = 0;      // counts calls of Display_CheckSoftkeys
-volatile int      Display_DebugTscError = 0;   // return value of Tsc_Read
-volatile bool     Display_DebugTouched = false;
-volatile uint16_t Display_DebugXTsc = 0;
-volatile uint16_t Display_DebugYTsc = 0;
-volatile uint16_t Display_DebugXLcd = 0;
-volatile uint16_t Display_DebugYLcd = 0;
-
-// Number of touch samples which are averaged for one check.
 #define DISPLAY_TOUCH_SAMPLES 4
 
-
-/*******************************************************************************
-  Private
-*******************************************************************************/
 
 typedef struct Softkey_s
 {
@@ -46,7 +29,6 @@ typedef struct Softkey_s
 
 static Softkey_t softkeys[DISPLAY_SOFTKEY_COUNT];
 
-// True after a callback was called, until the touch is released.
 static bool touchHandled = false;
 
 static bool Display_IsValidId(int id)
@@ -54,7 +36,6 @@ static bool Display_IsValidId(int id)
   return (id >= 0) && (id < DISPLAY_SOFTKEY_COUNT);
 }
 
-// Draws the softkey: enabled = blue, disabled = grey. Text is centered.
 static int Display_DrawSoftkey(Softkey_t const * softkey)
 {
   RGB565_t background = softkey->enabled ? RGB565_BLUE : RGB565_GREY;
@@ -66,7 +47,6 @@ static int Display_DrawSoftkey(Softkey_t const * softkey)
     return DISPLAY_ERROR_LCD;
   }
 
-  // Width of the text in pixels.
   uint_fast16_t textWidth = 0;
   for(char const * c = softkey->text; *c != '\0'; c++)
   {
@@ -112,10 +92,6 @@ static int Display_SetEnabled(int id, bool enabled)
   return Display_DrawSoftkey(&softkeys[id]);
 }
 
-
-/*******************************************************************************
-  Public
-*******************************************************************************/
 
 int Display_SetSoftkey(
   int id,
@@ -163,14 +139,8 @@ int Display_CheckSoftkeys(void)
   uint16_t xTsc = 0;
   uint16_t yTsc = 0;
 
-  Display_DebugCalls++;
   int tscError = Tsc_Read(&touched, &xTsc, &yTsc, DISPLAY_TOUCH_SAMPLES);
-  Display_DebugTscError = tscError;
-  Display_DebugTouched = touched;
-  Display_DebugXTsc = xTsc;
-  Display_DebugYTsc = yTsc;
 
-  // Touch released: the next touch may call a callback again.
   if(!touched)
   {
     touchHandled = false;
@@ -182,7 +152,6 @@ int Display_CheckSoftkeys(void)
     return DISPLAY_ERROR_TSC;
   }
 
-  // Same touch as before: callback was already called.
   if(touchHandled)
   {
     return DISPLAY_ERROR_NONE;
@@ -191,8 +160,6 @@ int Display_CheckSoftkeys(void)
   uint16_t xLcd = 0;
   uint16_t yLcd = 0;
   Tsc_ConvertToLcd(xTsc, yTsc, &xLcd, &yLcd);
-  Display_DebugXLcd = xLcd;
-  Display_DebugYLcd = yLcd;
 
   for(int id = 0; id < DISPLAY_SOFTKEY_COUNT; id++)
   {
