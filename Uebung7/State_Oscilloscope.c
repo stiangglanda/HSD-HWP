@@ -8,17 +8,15 @@
 #include <stdint.h>
 
 #define SAMPLE_COUNT     48U
-#define SAMPLE_DISTANCE  5      // pixels between two samples
+#define SAMPLE_DISTANCE  5
 #define SAMPLE_PERIOD_MS 100
 #define ADC_MAX          4095
 #define CHART_HEIGHT     240
 #define CHART_TOP        (LCD_HEIGHT - CHART_HEIGHT)
 #define MARKER_SIZE      7
 
-// Timer used for the samples. Choose one which is not used by Lcd or Tsc.
 #define OSC_TIMER_ID     TIMER_ID_TIM16
 
-// Event type which is put into the event queue by the timer callback.
 #define EVENT_SAMPLE     1
 
 #define ID_START    0
@@ -27,22 +25,17 @@
 #define ID_MAXIMUM  3
 
 typedef enum {
-    PHASE_EMPTY,        // chart is empty
-    PHASE_COLLECTING,   // samples are being collected
-    PHASE_COMPLETE      // all 48 samples have been collected
+    PHASE_EMPTY,
+    PHASE_COLLECTING,
+    PHASE_COMPLETE
 } Phase_t;
 
 static Phase_t phase = PHASE_EMPTY;
 static uint16_t samples[SAMPLE_COUNT];
 static uint8_t sampleCount = 0;
 
-// Last error code of Adc_Read, to look at in the debugger.
 static volatile int lastAdcError = 0;
 
-
-/*******************************************************************************
-  Timer. The callback only puts an event into the queue.
-*******************************************************************************/
 
 static void OnTimer(int id) {
     (void)id;
@@ -60,11 +53,6 @@ static void SampleTimer_Stop(void) {
 }
 
 
-/*******************************************************************************
-  Chart
-*******************************************************************************/
-
-// Fills a rectangle, but only inside the chart area.
 static void FillClipped(int x, int y, int w, int h, RGB565_t color) {
     int x1 = x + w;
     int y1 = y + h;
@@ -80,7 +68,6 @@ static void FillClipped(int x, int y, int w, int h, RGB565_t color) {
     }
 }
 
-// 0 -> bottom of the chart, 4095 (reference voltage) -> top of the chart.
 static int SampleToY(uint16_t value) {
     return (LCD_HEIGHT - 1) - (int)(((uint32_t)value * (CHART_HEIGHT - 1)) / ADC_MAX);
 }
@@ -89,8 +76,6 @@ static void ClearChart(void) {
     Lcd_FillRectangle(0, CHART_TOP, LCD_WIDTH, CHART_HEIGHT, RGB565_BLACK);
 }
 
-// Draws the horizontal segment of the sample and the vertical segment
-// which connects it to the previous sample.
 static void DrawSample(uint8_t index) {
     int x = index * SAMPLE_DISTANCE;
     int y = SampleToY(samples[index]);
@@ -109,7 +94,6 @@ static void DrawSample(uint8_t index) {
     }
 }
 
-// Returns the index of the smallest / largest sample (the first one if several).
 static uint8_t FindExtreme(bool maximum) {
     uint8_t best = 0;
     for (uint8_t i = 1; i < sampleCount; i++) {
@@ -120,7 +104,6 @@ static uint8_t FindExtreme(bool maximum) {
     return best;
 }
 
-// Draws a rectangle around the sample.
 static void MarkSample(uint8_t index, RGB565_t color) {
     int half = MARKER_SIZE / 2;
     int x = index * SAMPLE_DISTANCE - half;
@@ -133,12 +116,6 @@ static void MarkSample(uint8_t index, RGB565_t color) {
 }
 
 
-/*******************************************************************************
-  Softkeys
-*******************************************************************************/
-
-// Start is enabled unless samples are collected.
-// Clear, Minimum and Maximum are only enabled when all samples are there.
 static void SetPhase(Phase_t newPhase) {
     phase = newPhase;
 
@@ -185,16 +162,11 @@ static void OnMaximum(int id) {
 }
 
 
-/*******************************************************************************
-  State
-*******************************************************************************/
-
 static void TakeSample(void) {
     uint16_t value = 0;
 
     int error = Adc_Read(ADC_CHANNEL_POTENTIOMETER, &value);
     if (error) {
-        // Conversion failed: stop, so the softkeys do not stay locked.
         lastAdcError = error;
         SampleTimer_Stop();
         SetPhase(PHASE_EMPTY);
