@@ -1,4 +1,5 @@
 #include "Adc.h"
+#include "EventQueue.h"
 #include "Lcd.h"
 #include "Tsc.h"
 #include <stm32f072xb.h>
@@ -13,6 +14,7 @@ int main() {
     Lcd_Initialize();
     Tsc_Initialize();
     Adc_Initialize();   // the ADC is calibrated and enabled in State_Calibration
+    EventQueue_Initialize();
 
     StateMachine_Run(&State_Calibration);
 }

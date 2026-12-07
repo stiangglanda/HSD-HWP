@@ -15,6 +15,15 @@ RGB565_t const RGB565_RED   = { .R = 31, .G = 0,  .B = 0  };
 RGB565_t const RGB565_GREEN = { .R = 0,  .G = 63, .B = 0  };
 RGB565_t const RGB565_BLUE  = { .R = 0,  .G = 0,  .B = 31 };
 
+// Debug values for the Watch window.
+volatile uint32_t Display_DebugCalls = 0;      // counts calls of Display_CheckSoftkeys
+volatile int      Display_DebugTscError = 0;   // return value of Tsc_Read
+volatile bool     Display_DebugTouched = false;
+volatile uint16_t Display_DebugXTsc = 0;
+volatile uint16_t Display_DebugYTsc = 0;
+volatile uint16_t Display_DebugXLcd = 0;
+volatile uint16_t Display_DebugYLcd = 0;
+
 // Number of touch samples which are averaged for one check.
 #define DISPLAY_TOUCH_SAMPLES 4
 
@@ -154,16 +163,23 @@ int Display_CheckSoftkeys(void)
   uint16_t xTsc = 0;
   uint16_t yTsc = 0;
 
-  if(Tsc_Read(&touched, &xTsc, &yTsc, DISPLAY_TOUCH_SAMPLES))
-  {
-    return DISPLAY_ERROR_TSC;
-  }
+  Display_DebugCalls++;
+  int tscError = Tsc_Read(&touched, &xTsc, &yTsc, DISPLAY_TOUCH_SAMPLES);
+  Display_DebugTscError = tscError;
+  Display_DebugTouched = touched;
+  Display_DebugXTsc = xTsc;
+  Display_DebugYTsc = yTsc;
 
   // Touch released: the next touch may call a callback again.
   if(!touched)
   {
     touchHandled = false;
     return DISPLAY_ERROR_NONE;
+  }
+
+  if(tscError)
+  {
+    return DISPLAY_ERROR_TSC;
   }
 
   // Same touch as before: callback was already called.
@@ -175,6 +191,8 @@ int Display_CheckSoftkeys(void)
   uint16_t xLcd = 0;
   uint16_t yLcd = 0;
   Tsc_ConvertToLcd(xTsc, yTsc, &xLcd, &yLcd);
+  Display_DebugXLcd = xLcd;
+  Display_DebugYLcd = yLcd;
 
   for(int id = 0; id < DISPLAY_SOFTKEY_COUNT; id++)
   {

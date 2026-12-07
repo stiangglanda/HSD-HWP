@@ -1,18 +1,25 @@
 #include "StateMachine.h"
 #include "Adc.h"
 #include "Display.h"
+#include "EventQueue.h"
 #include "Lcd.h"
-#include <stm32f072xb.h>
+#include "Timer.h"
 #include <stdbool.h>
 #include <stdint.h>
 
 #define SAMPLE_COUNT     48U
 #define SAMPLE_DISTANCE  5      // pixels between two samples
-#define SAMPLE_PERIOD_MS 100U
+#define SAMPLE_PERIOD_MS 100
 #define ADC_MAX          4095
 #define CHART_HEIGHT     240
 #define CHART_TOP        (LCD_HEIGHT - CHART_HEIGHT)
 #define MARKER_SIZE      7
+
+// Timer used for the samples. Choose one which is not used by Lcd or Tsc.
+#define OSC_TIMER_ID     TIMER_ID_TIM16
+
+// Event type which is put into the event queue by the timer callback.
+#define EVENT_SAMPLE     1
 
 #define ID_START    0
 #define ID_CLEAR    1
@@ -29,41 +36,27 @@ static Phase_t phase = PHASE_EMPTY;
 static uint16_t samples[SAMPLE_COUNT];
 static uint8_t sampleCount = 0;
 
-// Set by the timer interrupt, cleared by the state.
-static volatile bool sampleEvent = false;
+// Last error code of Adc_Read, to look at in the debugger.
+static volatile int lastAdcError = 0;
 
 
 /*******************************************************************************
-  Timer (TIM7, period 100 ms). The interrupt only signals the event.
+  Timer. The callback only puts an event into the queue.
 *******************************************************************************/
 
-static void OscTimer_Start(void) {
-    RCC->APB1ENR |= RCC_APB1ENR_TIM7EN;
-
-    TIM7->CR1 = 0;
-    TIM7->PSC = (uint16_t)((SystemCoreClock / 1000U) - 1U);  // 1 kHz
-    TIM7->ARR = (uint16_t)(SAMPLE_PERIOD_MS - 1U);           // 100 ms
-    TIM7->EGR = TIM_EGR_UG;
-    TIM7->SR = 0;
-    TIM7->DIER = TIM_DIER_UIE;
-
-    sampleEvent = false;
-    NVIC_SetPriority(TIM7_IRQn, 2);
-    NVIC_EnableIRQ(TIM7_IRQn);
-    TIM7->CR1 |= TIM_CR1_CEN;
+static void OnTimer(int id) {
+    (void)id;
+    Event_t event = { EVENT_SAMPLE, 0, 0, 0 };
+    EventQueue_Put(&event);
 }
 
-static void OscTimer_Stop(void) {
-    TIM7->CR1 &= ~TIM_CR1_CEN;
-    TIM7->DIER = 0;
-    NVIC_DisableIRQ(TIM7_IRQn);
+static void SampleTimer_Start(void) {
+    EventQueue_Clear();
+    Timer_Enable(OSC_TIMER_ID, OnTimer, SAMPLE_PERIOD_MS, TIME_UNIT_MS, true);
 }
 
-void TIM7_IRQHandler(void) {
-    if (TIM7->SR & TIM_SR_UIF) {
-        TIM7->SR = ~TIM_SR_UIF;
-        sampleEvent = true;
-    }
+static void SampleTimer_Stop(void) {
+    Timer_Disable(OSC_TIMER_ID);
 }
 
 
@@ -171,7 +164,7 @@ static void OnStart(int id) {
     ClearChart();
     sampleCount = 0;
     SetPhase(PHASE_COLLECTING);
-    OscTimer_Start();
+    SampleTimer_Start();
 }
 
 static void OnClear(int id) {
@@ -199,8 +192,13 @@ static void OnMaximum(int id) {
 static void TakeSample(void) {
     uint16_t value = 0;
 
-    if (Adc_Read(ADC_CHANNEL_POTENTIOMETER, &value)) {
-        return;  // Conversion failed: skip this sample, try again at next event.
+    int error = Adc_Read(ADC_CHANNEL_POTENTIOMETER, &value);
+    if (error) {
+        // Conversion failed: stop, so the softkeys do not stay locked.
+        lastAdcError = error;
+        SampleTimer_Stop();
+        SetPhase(PHASE_EMPTY);
+        return;
     }
 
     samples[sampleCount] = value;
@@ -208,18 +206,19 @@ static void TakeSample(void) {
     sampleCount++;
 
     if (sampleCount >= SAMPLE_COUNT) {
-        OscTimer_Stop();
+        SampleTimer_Stop();
         SetPhase(PHASE_COMPLETE);
     }
 }
 
 static void Enter(void) {
     sampleCount = 0;
+    Timer_Initialize(OSC_TIMER_ID);
     Lcd_FillRectangle(0, 0, LCD_WIDTH, LCD_HEIGHT, RGB565_BLACK);
 
-    Display_SetSoftkey(ID_START,   8,  6, 108, 30, "Start",   OnStart);
-    Display_SetSoftkey(ID_CLEAR,   124, 6, 108, 30, "Clear",   OnClear);
-    Display_SetSoftkey(ID_MINIMUM, 8,  44, 108, 30, "Minimum", OnMinimum);
+    Display_SetSoftkey(ID_START,   8,   6,  108, 30, "Start",   OnStart);
+    Display_SetSoftkey(ID_CLEAR,   124, 6,  108, 30, "Clear",   OnClear);
+    Display_SetSoftkey(ID_MINIMUM, 8,   44, 108, 30, "Minimum", OnMinimum);
     Display_SetSoftkey(ID_MAXIMUM, 124, 44, 108, 30, "Maximum", OnMaximum);
 
     SetPhase(PHASE_EMPTY);
@@ -228,9 +227,9 @@ static void Enter(void) {
 static State_t const * Process(void) {
     Display_CheckSoftkeys();
 
-    if (sampleEvent) {
-        sampleEvent = false;
-        if (phase == PHASE_COLLECTING) {
+    Event_t event;
+    while (EventQueue_Get(&event) == 0) {
+        if ((event.EventType == EVENT_SAMPLE) && (phase == PHASE_COLLECTING)) {
             TakeSample();
         }
     }
@@ -239,7 +238,7 @@ static State_t const * Process(void) {
 }
 
 static void Exit(void) {
-    OscTimer_Stop();
+    SampleTimer_Stop();
     Lcd_FillRectangle(0, 0, LCD_WIDTH, LCD_HEIGHT, RGB565_BLACK);
 }
 
